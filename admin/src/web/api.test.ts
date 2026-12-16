@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiRequestError, api, onAuthExpired, parseError } from './api';
+import { ApiRequestError, TIMEOUT_MESSAGE, api, isTransientError, onAuthExpired, onRequestTimeout, parseError, shouldRetryQuery, timeoutFor } from './api';
 
 const json = (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 afterEach(() => vi.unstubAllGlobals());
@@ -59,5 +59,65 @@ describe('api()', () => {
     await expect(api('/x')).rejects.toMatchObject({ status: 0, code: 'network' });
     expect(listener).toHaveBeenCalledWith('network');
     off();
+  });
+});
+
+const hang = () => vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_res, rej) => init.signal?.addEventListener('abort', () => rej(init.signal!.reason))));
+
+describe('timeouts', () => {
+  it('picks the budget per request kind', () => {
+    expect(timeoutFor('/sections')).toBe(20_000);
+    expect(timeoutFor('/sections/x', 'PATCH')).toBe(20_000);
+    expect(timeoutFor('/photos', 'POST')).toBe(120_000);
+    expect(timeoutFor('/photos/abc/suggest', 'POST')).toBe(120_000);
+    expect(timeoutFor('/publish', 'POST')).toBe(30_000);
+    expect(timeoutFor('/publish/rollback/2026', 'POST')).toBe(30_000);
+    expect(timeoutFor('/publish/status')).toBe(20_000);
+    expect(timeoutFor('/photos')).toBe(20_000); // the list GET is not an upload
+  });
+
+  it('turns a stalled request into code "timeout" without the session/network overlay signal', async () => {
+    const auth = vi.fn();
+    const off = onAuthExpired(auth);
+    vi.stubGlobal('fetch', hang());
+    const err = (await api('/sections', { timeoutMs: 20 }).catch((e) => e)) as ApiRequestError;
+    expect(err).toBeInstanceOf(ApiRequestError);
+    expect([err.status, err.code, err.message]).toEqual([0, 'timeout', TIMEOUT_MESSAGE]);
+    expect(auth).not.toHaveBeenCalled();
+    off();
+  });
+
+  it('tells the app a MUTATION timed out (outcome unknown) but not a GET', async () => {
+    const seen = vi.fn();
+    const off = onRequestTimeout(seen);
+    vi.stubGlobal('fetch', hang());
+    await api('/sections', { timeoutMs: 10 }).catch(() => {});
+    expect(seen).not.toHaveBeenCalled();
+    await api('/sections/a', { method: 'PATCH', json: {}, timeoutMs: 10 }).catch(() => {});
+    expect(seen).toHaveBeenCalledWith({ path: '/sections/a', method: 'PATCH' });
+    off();
+  });
+
+  it('a caller abort is not reported as a timeout or a network problem', async () => {
+    const auth = vi.fn();
+    const off = onAuthExpired(auth);
+    vi.stubGlobal('fetch', hang());
+    const ac = new AbortController();
+    const p = api('/x', { signal: ac.signal }).catch((e) => e);
+    ac.abort();
+    const e = await p;
+    expect(e).not.toBeInstanceOf(ApiRequestError);
+    expect(auth).not.toHaveBeenCalled();
+    off();
+  });
+
+  it('retries only transient (status 0) failures, once', () => {
+    expect(isTransientError(new ApiRequestError(0, 'timeout', 'x'))).toBe(true);
+    expect(isTransientError(new ApiRequestError(404, 'not_found', 'x'))).toBe(false);
+    expect(isTransientError(new ApiRequestError(500, 'internal', 'x'))).toBe(false);
+    expect(shouldRetryQuery(0, new ApiRequestError(0, 'network', 'x'))).toBe(true);
+    expect(shouldRetryQuery(1, new ApiRequestError(0, 'network', 'x'))).toBe(false);
+    expect(shouldRetryQuery(0, new ApiRequestError(400, 'bad_request', 'x'))).toBe(false);
+    expect(shouldRetryQuery(0, new Error('boom'))).toBe(false);
   });
 });

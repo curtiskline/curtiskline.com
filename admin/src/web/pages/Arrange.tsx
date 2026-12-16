@@ -5,8 +5,8 @@ import type { Photo } from '../../shared/api';
 import { endpoints } from '../api';
 import { SortableGrid } from '../components/SortableGrid';
 import { Thumb } from '../components/Thumb';
-import { Button, Empty, PageHeader, Spinner, confirmDiscard, errorMessage, useDirtyGuard, useToast } from '../components/ui';
-import { invalidateContent, usePhotos, useSections } from '../queries';
+import { Button, Empty, LoadError, PageHeader, Spinner, confirmDiscard, errorMessage, useDirtyGuard, useToast } from '../components/ui';
+import { applyFeaturedOrder, applySectionOrder, invalidateContent, keys, usePhotos, useSections } from '../queries';
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
@@ -51,11 +51,12 @@ function SectionOrder() {
   const [busy, setBusy] = useState(false);
   const manual = inSection.some((p) => p.position !== null);
 
-  const run = async (fn: () => Promise<unknown>, ok: string) => {
+  const run = async (fn: () => Promise<unknown>, ok: string, apply: (l: Photo[]) => Photo[]) => {
     setBusy(true);
     try {
       await fn();
-      await invalidateContent(qc, { photos: true });
+      qc.setQueryData<Photo[]>(keys.photos, (l) => l && apply(l));
+      invalidateContent(qc, { photos: true });
       toast(ok);
     } catch (e) {
       toast(errorMessage(e), 'error');
@@ -76,15 +77,15 @@ function SectionOrder() {
         </select>
         <span className="text-[12px] text-mute">{manual ? 'Manual order' : 'Date order (newest first or as published)'}</span>
         <span className="ml-auto flex gap-2">
-          <Button disabled={busy || !manual} onClick={() => window.confirm('Remove the manual order and go back to date order?') && run(() => endpoints.resetSectionOrder(sec), 'Reset to date order')}>
+          <Button disabled={busy || !manual} onClick={() => window.confirm('Remove the manual order and go back to date order?') && run(() => endpoints.resetSectionOrder(sec), 'Reset to date order', (l) => applySectionOrder(l, sec, null))}>
             Reset to date order
           </Button>
-          <Button variant="primary" disabled={!ord.dirty || busy} onClick={() => run(() => endpoints.sectionOrder(sec, ord.current), 'Order saved')}>
+          <Button variant="primary" disabled={!ord.dirty || busy} onClick={() => run(() => endpoints.sectionOrder(sec, ord.current), 'Order saved', (l) => applySectionOrder(l, sec, ord.current))}>
             {busy && <Spinner />}Save order
           </Button>
         </span>
       </div>
-      {photos.isPending ? <Spinner /> : <SortableGrid photos={ord.current.map((id) => byId.get(id)).filter((p): p is Photo => !!p)} onChange={ord.set} empty={<Empty>This section has no photos.</Empty>} />}
+      {photos.isError && !photos.data ? <LoadError error={photos.error} onRetry={() => void photos.refetch()} /> : photos.isPending ? <Spinner /> : <SortableGrid photos={ord.current.map((id) => byId.get(id)).filter((p): p is Photo => !!p)} onChange={ord.set} empty={<Empty>This section has no photos.</Empty>} />}
     </>
   );
 }
@@ -109,7 +110,8 @@ function Carousel() {
     setBusy(true);
     try {
       await endpoints.featuredOrder(ord.current);
-      await invalidateContent(qc, { photos: true });
+      qc.setQueryData<Photo[]>(keys.photos, (l) => l && applyFeaturedOrder(l, ord.current));
+      invalidateContent(qc, { photos: true });
       toast('Carousel saved');
     } catch (e) {
       toast(errorMessage(e), 'error');
@@ -129,7 +131,9 @@ function Carousel() {
           </Button>
         </span>
       </div>
-      {photos.isPending ? (
+      {photos.isError && !photos.data ? (
+        <LoadError error={photos.error} onRetry={() => void photos.refetch()} />
+      ) : photos.isPending ? (
         <Spinner />
       ) : (
         <SortableGrid

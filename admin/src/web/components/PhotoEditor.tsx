@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { MAX_ALT, type Photo, type PatchPhotoBody, type SuggestResponse } from '../../shared/api';
 import { ApiRequestError, endpoints } from '../api';
 import { isoToLocalInput, localInputToIso } from '../lib/text';
-import { createTagAndInvalidate, invalidateContent, useSections, useTags } from '../queries';
+import { createTagAndInvalidate, invalidateContent, putPhoto, removePhotos, useSections, useTags } from '../queries';
 import { Field } from './Field';
 import { TagInput } from './TagInput';
 import { Thumb } from './Thumb';
@@ -124,9 +124,10 @@ export function PhotoEditor({ photo, position, total, detached, onPrev, onNext, 
   const photoId = photo.id;
   const save = useMutation({
     mutationFn: () => endpoints.patchPhoto(photoId, patch),
-    onSuccess: async (saved) => {
-      qc.setQueryData<Photo[]>(['photos'], (l) => l?.map((p) => (p.id === saved.id ? saved : p)));
-      await invalidateContent(qc);
+    onSuccess: (saved) => {
+      // Write the server's copy straight into the cache (rebase + "Save & next" key off it), then reconcile counts in the background.
+      putPhoto(qc, saved);
+      invalidateContent(qc);
       toast('Saved');
     },
     onError: (e) => {
@@ -136,14 +137,15 @@ export function PhotoEditor({ photo, position, total, detached, onPrev, onNext, 
   });
   const del = useMutation({
     mutationFn: () => endpoints.deletePhoto(photoId),
-    onSuccess: async () => {
+    onSuccess: () => {
+      removePhotos(qc, [photoId]);
       toast('Photo deleted');
       if (mounted.current) {
         setConfirmDelete(false);
         // The photo is gone: moving on must not ask "discard changes?" about edits to it.
         unguarded((onNext ?? onPrev ?? onClose) as () => void);
       }
-      await invalidateContent(qc);
+      invalidateContent(qc);
     },
     onError: (e) => toast(errorMessage(e), 'error'),
   });

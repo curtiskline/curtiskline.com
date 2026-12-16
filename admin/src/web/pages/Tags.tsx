@@ -4,9 +4,9 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { TAG_GROUPS, type Tag, type TagGroup } from '../../shared/api';
 import { endpoints } from '../api';
-import { Button, ConfirmDialog, PageHeader, Spinner, errorMessage, useToast } from '../components/ui';
+import { Button, ConfirmDialog, LoadError, PageHeader, Spinner, errorMessage, useToast } from '../components/ui';
 import { plural, slugify } from '../lib/text';
-import { invalidateContent, useTags } from '../queries';
+import { applyPatchTagResult, createTagAndInvalidate, invalidateContent, removeTagFromCache, useTags } from '../queries';
 
 export default function Tags() {
   const qc = useQueryClient();
@@ -27,10 +27,9 @@ export default function Tags() {
     e.preventDefault();
     setBusy(true);
     try {
-      await endpoints.createTag({ slug: slugify(slug), group: group || null });
+      await createTagAndInvalidate(qc, slugify(slug), group || null);
       toast(`Tag “${slugify(slug)}” added`);
       setSlug('');
-      await refresh();
     } catch (err) {
       toast(errorMessage(err), 'error');
     } finally {
@@ -39,8 +38,8 @@ export default function Tags() {
   };
   const setGroupOf = async (t: Tag, g: string) => {
     try {
-      await endpoints.patchTag(t.slug, { group: (g || null) as TagGroup | null });
-      await refresh();
+      applyPatchTagResult(qc, t.slug, await endpoints.patchTag(t.slug, { group: (g || null) as TagGroup | null }));
+      refresh();
     } catch (err) {
       toast(errorMessage(err), 'error');
     }
@@ -50,9 +49,10 @@ export default function Tags() {
     setBusy(true);
     try {
       const r = await endpoints.deleteTag(del.slug);
+      removeTagFromCache(qc, del.slug);
       toast(`Tag “${del.slug}” deleted from ${plural(r.affected, 'photo')}`);
       setDel(null);
-      await refresh();
+      refresh();
     } catch (err) {
       toast(errorMessage(err), 'error');
     } finally {
@@ -79,6 +79,7 @@ export default function Tags() {
         {slug && slugify(slug) !== slug && <span className="text-[12px] text-mute">Saved as “{slugify(slug)}”</span>}
       </form>
 
+      {q.isError && !q.data && <LoadError error={q.error} onRetry={() => void q.refetch()} />}
       {q.isPending && <Spinner />}
       {groups.map((g) => {
         const items = vocab.filter((t) => t.group === g);
@@ -125,7 +126,10 @@ export default function Tags() {
         </div>
       </section>
 
-      {rename && <RenameDialog tag={rename} existing={vocab} onClose={() => setRename(null)} onDone={refresh} />}
+      {rename && <RenameDialog tag={rename} existing={vocab} onClose={() => setRename(null)} onDone={(r) => {
+        applyPatchTagResult(qc, rename.slug, r);
+        refresh();
+      }} />}
       <ConfirmDialog open={!!del} title={`Delete tag “${del?.slug}”?`} confirmLabel="Delete tag" danger busy={busy} onCancel={() => setDel(null)} onConfirm={remove}>
         <p>
           It will be removed from {plural(del?.count ?? 0, 'photo')} and from the vocabulary. This is permanent.
@@ -135,7 +139,7 @@ export default function Tags() {
   );
 }
 
-function RenameDialog({ tag, existing, onClose, onDone }: { tag: Tag; existing: Tag[]; onClose: () => void; onDone: () => Promise<unknown> }) {
+function RenameDialog({ tag, existing, onClose, onDone }: { tag: Tag; existing: Tag[]; onClose: () => void; onDone: (r: Awaited<ReturnType<typeof endpoints.patchTag>>) => void }) {
   const toast = useToast();
   const [value, setValue] = useState(tag.slug);
   const [busy, setBusy] = useState(false);
@@ -148,7 +152,7 @@ function RenameDialog({ tag, existing, onClose, onDone }: { tag: Tag; existing: 
     try {
       const r = await endpoints.patchTag(tag.slug, { slug: target });
       toast(r.merged ? `Merged “${tag.slug}” into “${target}”` : `Renamed to “${target}”`);
-      await onDone();
+      onDone(r);
       onClose();
     } catch (e) {
       toast(errorMessage(e), 'error');
