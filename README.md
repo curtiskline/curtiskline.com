@@ -2,7 +2,7 @@
 
 Personal site and photo gallery for **[curtiskline.com](https://curtiskline.com)**.
 
-Astro static site, deployed to a Cloudflare Worker. Photos live in R2 and are resized
+Astro static site, deployed to a Cloudflare Worker. Photos are managed in a private admin tool, [`admin/`](admin/README.md), at admin.curtiskline.com. Photos live in R2 and are resized
 at the edge by Cloudflare Image Transformations — the repo contains no gallery photos,
 only their metadata.
 
@@ -22,7 +22,7 @@ routes only).
 
 ## Quick start
 
-Developed on Node 24 (no `engines` pin; Astro 5 needs 18.20+ / 20.3+ / 22+).
+Developed on Node 26 (CI uses 26; no `engines` pin; Astro 5 needs 18.20+ / 20.3+ / 22+).
 
 ```bash
 npm install     # if sharp/esbuild binaries fail, allow install scripts: npm approve-scripts
@@ -36,7 +36,6 @@ npm run preview # serve the built output
 | `npm run dev` | Astro dev server |
 | `npm run build` | Static build to `dist/` |
 | `npm run preview` | Preview the built site |
-| `npm run ingest` | Photo ingest CLI (see below) |
 | `node scripts/gen-assets.mjs` | Regenerate favicon set + `og.jpg` into `public/` |
 
 ---
@@ -48,50 +47,37 @@ src/
 ├─ layouts/       BaseLayout (head, meta, scroll script) · GalleryLayout (nav, filter, grid)
 ├─ pages/         index.astro · 404.astro · gallery/{index,[section],tag/[tag]}.astro
 ├─ components/    PhotoGrid · PhotoCard · FilterBar · Carousel · Icon (inline SVGs)
-├─ content/       photo-schema.mjs · tags.mjs · sections.json · photos/<section>.json
-├─ lib/           cfImage.ts (transform URLs) · gallery.ts (sort/group helpers)
+├─ content/       photo-schema.mjs (Zod) · year-tag.mjs
+├─ lib/           cfImage.ts (transform URLs) · gallery.ts (sort/group helpers) · snapshot.ts (snapshot loader)
 ├─ scripts/       lightbox.ts (PhotoSwipe + deep links) · filter.ts (URL-synced tags)
 └─ styles/        ported HTML5 UP SASS
 
-scripts/          ingest.mjs (photos → R2 + manifest) · gen-assets.mjs
+scripts/          gen-assets.mjs
+admin/            admin Worker + React SPA (own package.json) — see admin/README.md
+.github/workflows/ci.yml   CI: admin typecheck/test/build, site build
 public/           favicons, og.jpg, robots.txt, homepage images
 ```
 
-Two things are deliberately shared rather than duplicated:
+## Content source (snapshot)
 
-- **`src/content/photo-schema.mjs`** — one Zod schema imported by *both* the Astro
-  content collection and `ingest.mjs`. `alt`, `width`, and `height` are required.
-- **`src/content/tags.mjs`** — a controlled tag vocabulary. Any tag not listed there
-  (4-digit years excepted) **fails the build**, which keeps `desert`/`Desert`/`deserts`
-  from fragmenting the filters.
+Photo metadata is no longer in git. The [admin tool](admin/README.md) keeps it in D1 and, on Publish,
+writes a JSON snapshot to R2 (`https://img.curtiskline.com/_site/snapshot.json`) and
+triggers a rebuild. `src/content.config.ts` loads both the `photos` and `sections`
+collections from that snapshot (`src/lib/snapshot.ts`). The build **fails** if the
+snapshot can't be fetched, isn't valid JSON, has the wrong `version`, or a photo uses
+a tag that isn't in `snapshot.tags` (4-digit years excepted).
 
-Because the schema is shared, a bad tag or an empty `alt` breaks `npm run build`, not
-just ingest. That's intentional.
-
----
-
-## Adding photos
-
-Ingest runs locally only — never in CI. It strips EXIF/GPS, downscales to ≤4000px,
-uploads to R2, and appends to the section manifest.
+For local dev / offline builds:
 
 ```bash
-cp .env.example .env    # fill in R2_ACCESS_KEY_ID + R2_SECRET_ACCESS_KEY
-                        # (Cloudflare dashboard → R2 → Manage R2 API Tokens, Object Read & Write)
-
-# dry run first — no upload, no writes
-npm run ingest -- --section burning-man --dir ~/Photos/interfuse --tags interfuse,2025 --dry-run
-
-# then for real
-npm run ingest -- --section burning-man --dir ~/Photos/interfuse --tags interfuse,2025
+SNAPSHOT_FILE=./snapshot.json npm run build    # read a local file (wins over the URL)
+SNAPSHOT_URL=https://example/snap.json npm run dev   # override the default URL
 ```
 
-Idempotent — re-running skips already-ingested photos, so curated alt text and tags
-survive. Sections must exist in `src/content/sections.json`; tags must exist in
-`src/content/tags.mjs`.
-
-**Ingest stubs `alt` text and flags it.** Write real alt before considering a section
-done — the build fails on empty `alt`.
+`SNAPSHOT_FILE` takes precedence; otherwise `SNAPSHOT_URL` (default above) is fetched
+with `cache: 'no-store'` and a cache-busting query param. Each build also emits
+`/build.json` (`snapshotId`, `publishedAt`, `builtAt`) so the admin can tell when a
+publish is live.
 
 ---
 
@@ -118,6 +104,8 @@ repo or a failed build.
 
 ## Docs
 
+- [`admin/README.md`](admin/README.md) — the admin tool: architecture, auth, local dev, deploy,
+  secrets, publish/rollback model.
 - **[`docs/REBUILD-STATUS.md`](docs/REBUILD-STATUS.md)** — what's actually built, live
   infrastructure and IDs, decisions made along the way, gotchas, what's left. **Start here.**
 - [`docs/REBUILD-HANDOFF.md`](docs/REBUILD-HANDOFF.md) — the original rebuild plan:

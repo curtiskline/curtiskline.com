@@ -1,48 +1,46 @@
 import { defineCollection } from 'astro:content';
-import { file } from 'astro/loaders';
-import { readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
-// Schema is shared verbatim with scripts/ingest.mjs — one source of truth.
 import { photoSchema, sectionSchema } from './content/photo-schema.mjs';
-
-const PHOTOS_DIR = join(process.cwd(), 'src/content/photos');
+import { isYearTag } from './content/year-tag.mjs';
+import { getSnapshot } from './lib/snapshot';
 
 /**
- * Custom loader: one entry per photo, sourced from per-section JSON array files
- * (src/content/photos/<section>.json). Per-section files keep git diffs readable
- * and let ingest.mjs append deterministically; the loader flattens them into a
- * single photo-per-entry collection for the gallery to query.
+ * Both collections load from the published snapshot (see src/lib/snapshot.ts).
+ * Any problem with the snapshot fails the build — there is no fallback.
  */
 const photos = defineCollection({
   loader: {
-    name: 'photos-loader',
+    name: 'snapshot-photos',
     async load({ store, parseData, logger }) {
+      const snap = await getSnapshot();
+      const vocab = new Set(snap.tags);
       store.clear();
-      let files: string[] = [];
-      try {
-        files = (await readdir(PHOTOS_DIR)).filter((f) => f.endsWith('.json'));
-      } catch {
-        logger.warn(`No photos directory at ${PHOTOS_DIR} yet — collection is empty.`);
-        return;
-      }
-      for (const filename of files.sort()) {
-        const section = filename.replace(/\.json$/, '');
-        const raw = await readFile(join(PHOTOS_DIR, filename), 'utf-8');
-        const entries: unknown[] = JSON.parse(raw);
-        for (const entry of entries) {
-          const withSection = { section, ...(entry as Record<string, unknown>) };
-          const data = await parseData({ id: (withSection as { id: string }).id, data: withSection });
-          store.set({ id: data.id, data });
+      for (const photo of snap.photos) {
+        for (const tag of photo.tags ?? []) {
+          if (!vocab.has(tag) && !isYearTag(tag)) {
+            throw new Error(`Photo "${photo.id}" has unknown tag "${tag}" (not in snapshot.tags and not a 4-digit year).`);
+          }
         }
+        const data = await parseData({ id: photo.id, data: photo });
+        store.set({ id: data.id, data });
       }
-      logger.info(`Loaded ${store.keys().length} photo(s) from ${files.length} section file(s).`);
+      logger.info(`Loaded ${store.keys().length} photo(s) from snapshot ${snap.id}.`);
     },
   },
   schema: photoSchema,
 });
 
 const sections = defineCollection({
-  loader: file('src/content/sections.json'),
+  loader: {
+    name: 'snapshot-sections',
+    async load({ store, parseData }) {
+      const snap = await getSnapshot();
+      store.clear();
+      for (const section of snap.sections) {
+        const data = await parseData({ id: section.id, data: section });
+        store.set({ id: data.id, data });
+      }
+    },
+  },
   schema: sectionSchema,
 });
 

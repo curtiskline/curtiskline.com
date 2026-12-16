@@ -1,0 +1,40 @@
+@import '@fontsource/raleway/400.css';
+@import '@fontsource/raleway/500.css';
+@import '@fontsource/raleway/600.css';
+@import '@fontsource/raleway/700.css';
+@import 'tailwindcss';
+
+/* Committed to a dark, photographic surface: the photos are the only bright things on screen. */
+@theme {
+  --font-sans: 'Raleway', ui-sans-serif, system-ui, sans-serif;
+  --color-bg: #0d0e0f;
+  --color-surface: #151718;
+  --color-raised: #1d2022;
+  --color-line: #2a2e31;
+  --color-ink: #ebe8e2;
+  --color-mute: #9a9fa3;
+  --color-accent: #8cd1a8;
+  --color-accent-ink: #0b1a11;
+  --color-danger: #f08a7e;
+  --color-warn: #e6c36a;
+}
+
+html { color-scheme: dark; }
+body { background: var(--color-bg); color: var(--color-ink); font-family: var(--font-sans); font-size: 14px; -webkit-font-smoothing: antialiased; }
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 4px; }
+input, textarea, select { background: var(--color-bg); border: 1px solid var(--color-line); border-radius: 6px; padding: 6px 10px; color: var(--color-ink); min-width: 0; }
+input::placeholder, textarea::placeholder { color: #6b7075; }
+input[type='checkbox'] { accent-color: var(--color-accent); width: 16px; height: 16px; padding: 0; }
+select { padding-right: 6px; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--color-line); border-radius: 8px; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes pulse-dot { 50% { opacity: 0.35; } }
+.rise { animation: rise 0.22s ease-out both; }
+.pulse-dot { animation: pulse-dot 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
+}
