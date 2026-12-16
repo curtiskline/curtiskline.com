@@ -1,9 +1,8 @@
 import { z } from 'zod';
-import { isValidTag } from './tags.mjs';
 
 /**
  * Canonical photo schema — the single source of truth shared by the Astro
- * content collection (build time) and scripts/ingest.mjs (local CLI).
+ * content collection (build time).
  *
  * `alt`, `width`, and `height` are required on purpose:
  *   - alt: a gallery with no alt text is not acceptable; fail the build.
@@ -17,15 +16,9 @@ export const photoSchema = z.object({
   title: z.string().optional(),
   caption: z.string().optional(),
   alt: z.string().min(1), // REQUIRED — accessibility
-  // Controlled vocabulary — see src/content/tags.mjs. An unknown tag fails the
-  // build so tag drift can't creep in across hundreds of photos.
-  tags: z
-    .array(
-      z.string().refine(isValidTag, (t) => ({
-        message: `Unknown tag "${t}". Add it to src/content/tags.mjs or fix the spelling.`,
-      }))
-    )
-    .default([]),
+  // Tags are validated against the snapshot's `tags` vocabulary (plus 4-digit
+  // years) in src/content.config.ts, which has the snapshot in hand.
+  tags: z.array(z.string()).default([]),
   date: z.coerce.date().optional(), // from EXIF DateTimeOriginal
   width: z.number().int().positive(), // REQUIRED by PhotoSwipe
   height: z.number().int().positive(), // REQUIRED by PhotoSwipe
@@ -35,7 +28,8 @@ export const photoSchema = z.object({
   featured: z.boolean().default(false), // appears in homepage carousel
   camera: z.string().optional(),
   lens: z.string().optional(),
-  order: z.number().optional(),
+  order: z.number().optional(), // homepage carousel order among featured photos
+  position: z.number().optional(), // manual order within a section
 });
 
 /** @typedef {import('zod').infer<typeof photoSchema>} Photo */

@@ -20,3 +20,8 @@ dist/
 *.log
 npm-debug.log*
 .vscode/
+.cloudflare/
+
+# wrangler local secrets
+.dev.vars
+.dev.vars.*

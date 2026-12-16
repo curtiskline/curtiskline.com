@@ -15,9 +15,13 @@ export function sortByDateDesc(photos: Photo[]): Photo[] {
   });
 }
 
-/** Photos in a given section, newest first. */
+/** Photos in a section: manually positioned ones first (ascending), then the rest newest first. */
 export function inSection(photos: Photo[], section: string): Photo[] {
-  return sortByDateDesc(photos.filter((p) => p.data.section === section));
+  const inSec = photos.filter((p) => p.data.section === section);
+  const positioned = inSec
+    .filter((p) => p.data.position != null)
+    .sort((a, b) => a.data.position! - b.data.position! || a.data.id.localeCompare(b.data.id));
+  return [...positioned, ...sortByDateDesc(inSec.filter((p) => p.data.position == null))];
 }
 
 /** Featured photos for the homepage carousel, honoring explicit `order`. */

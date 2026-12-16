@@ -1,0 +1,35 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Photo-gallery admin for curtiskline.com: ONE Worker serves the React SPA (static assets) and a Hono API under /api.
+  // EVERY request, static assets included, runs the Worker first and must carry a valid Cloudflare Access JWT for an
+  // allow-listed email (src/worker/access.ts). Cloudflare Access in front is the first layer; the Worker re-verifies and fails closed.
+  //
+  // Secrets (set with `wrangler secret put <NAME>`; NEVER in this file or in the repo):
+  //   ANTHROPIC_API_KEY  - Claude API key used by POST /api/photos/:id/suggest
+  //   DEPLOY_HOOK_URL    - Workers Builds deploy hook URL POSTed after Publish / Rollback (unset => publish still works, buildTriggered=false)
+  // Local dev: put them in admin/.dev.vars (gitignored at the repo root).
+  "name": "curtiskline-admin",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "routes": [{ "pattern": "admin.curtiskline.com", "custom_domain": true }],
+  "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": true },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "curtiskline-admin", "database_id": "dac22ee6-e400-48e4-8116-9447af634d30", "migrations_dir": "migrations" }
+  ],
+  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "curtiskline-photos" }],
+  "vars": {
+    // ENVIRONMENT=development (the auth bypass, loopback hosts only) is only ever passed on the command line:
+    // `wrangler dev --var ENVIRONMENT:development` (see the dev:worker script). It must never be written here.
+    "ENVIRONMENT": "production",
+    "CF_ACCESS_TEAM_DOMAIN": "https://rr0dev.cloudflareaccess.com",
+    "CF_ACCESS_AUD": "96e5d5d5c4dd41c74558e827dee027950db347a42e3e2c8256a8d24dc4838e75",
+    // ADMIN_EMAILS (comma-separated allow-list) is a SECRET, not a var: this repo is public. Unset = everyone denied.
+    "IMG_HOST": "https://img.curtiskline.com",
+    "SITE_ORIGIN": "https://curtiskline.com",
+    "ANTHROPIC_MODEL": "claude-sonnet-5-5"
+  }
+}
