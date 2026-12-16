@@ -28,6 +28,18 @@ export function Spinner({ label = 'Loading' }: { label?: string }) {
   );
 }
 
+/** First load failed (nothing cached to show): say so and offer a retry instead of an endless spinner or a misleading empty list. */
+export function LoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  return (
+    <div role="alert" className="px-2 py-12 text-center text-mute">
+      <p>Could not load: {errorMessage(error)}</p>
+      <Button className="mt-3" onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
+  );
+}
+
 export function Empty({ children }: { children: ReactNode }) {
   return <p className="px-2 py-16 text-center text-mute">{children}</p>;
 }
@@ -82,17 +94,18 @@ export function ConfirmDialog(props: {
 }
 
 // ---- Toasts -----------------------------------------------------------------------------------------------------------
-type Toast = { id: number; kind: 'ok' | 'error'; text: string };
-const ToastCtx = createContext<(text: string, kind?: Toast['kind']) => void>(() => {});
+type ToastAction = { label: string; onClick: () => void };
+type Toast = { id: number; kind: 'ok' | 'error'; text: string; action?: ToastAction };
+const ToastCtx = createContext<(text: string, kind?: Toast['kind'], action?: ToastAction) => void>(() => {});
 export const useToast = () => useContext(ToastCtx);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<Toast[]>([]);
   const next = useRef(1);
-  const push = useCallback((text: string, kind: Toast['kind'] = 'ok') => {
+  const push = useCallback((text: string, kind: Toast['kind'] = 'ok', action?: ToastAction) => {
     const id = next.current++;
-    setItems((l) => [...l.slice(-3), { id, kind, text }]);
-    setTimeout(() => setItems((l) => l.filter((t) => t.id !== id)), kind === 'error' ? 7000 : 3500);
+    setItems((l) => [...l.slice(-3), { id, kind, text, action }]);
+    setTimeout(() => setItems((l) => l.filter((t) => t.id !== id)), action ? 12000 : kind === 'error' ? 7000 : 3500);
   }, []);
   return (
     <ToastCtx.Provider value={push}>
@@ -104,6 +117,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             className={`rise pointer-events-auto rounded-md border px-3 py-2 text-[13px] shadow-xl ${t.kind === 'error' ? 'border-danger/60 bg-[#2a1816] text-danger' : 'border-line bg-raised text-ink'}`}
           >
             {t.text}
+            {t.action && (
+              <button
+                type="button"
+                className="ml-2 font-semibold underline underline-offset-2"
+                onClick={() => {
+                  t.action!.onClick();
+                  setItems((l) => l.filter((x) => x.id !== t.id));
+                }}
+              >
+                {t.action.label}
+              </button>
+            )}
           </div>
         ))}
       </div>

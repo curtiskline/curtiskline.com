@@ -5,7 +5,7 @@ import { BulkAlt } from '../components/BulkAlt';
 import { BulkBar } from '../components/BulkBar';
 import { PhotoEditor } from '../components/PhotoEditor';
 import { Thumb } from '../components/Thumb';
-import { Badge, Button, Empty, Spinner, errorMessage } from '../components/ui';
+import { Badge, Button, Empty, LoadError, Spinner } from '../components/ui';
 import { plural } from '../lib/text';
 import { usePhotos, useSections, useTags } from '../queries';
 
@@ -118,7 +118,7 @@ export function Library() {
   const clear = () => setSp({}, { replace: true });
 
   if (photos.isPending) return <div className="p-10"><Spinner /></div>;
-  if (photos.isError) return <Empty>Could not load photos: {errorMessage(photos.error)}</Empty>;
+  if (photos.isError && !photos.data) return <LoadError error={photos.error} onRetry={() => void photos.refetch()} />;
 
   return (
     <div className="flex items-start">

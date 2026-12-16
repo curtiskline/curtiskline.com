@@ -99,7 +99,7 @@ export function PublishBar() {
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-surface px-4 py-2 text-[13px]" data-testid="publish-bar">
       <span className={`h-2 w-2 shrink-0 rounded-full ${tone}`} aria-hidden />
       <span aria-live="polite" className="font-medium">
-        {status.isError ? `Could not read publish status: ${errorMessage(status.error)}` : publishViewLabel(view)}
+        {status.isError && !status.data ? `Could not read publish status: ${errorMessage(status.error)}` : publishViewLabel(view)}
       </span>
       {view.kind === 'blocked' && (
         <Link className="text-accent underline underline-offset-2" to="/?missingAlt=1">

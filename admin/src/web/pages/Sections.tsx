@@ -7,9 +7,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { Section } from '../../shared/api';
 import { endpoints } from '../api';
 import { reorder } from '../components/SortableGrid';
-import { Button, ConfirmDialog, Empty, PageHeader, Spinner, errorMessage, useToast } from '../components/ui';
+import { Button, ConfirmDialog, Empty, LoadError, PageHeader, Spinner, errorMessage, useToast } from '../components/ui';
 import { plural, slugify } from '../lib/text';
-import { invalidateContent, useSections } from '../queries';
+import { invalidateContent, putSection, removeSection, reorderSectionsInCache, useSections } from '../queries';
 
 export default function Sections() {
   const qc = useQueryClient();
@@ -39,14 +39,15 @@ export default function Sections() {
     setOrder(ids);
     try {
       await endpoints.reorderSections(ids);
+      reorderSectionsInCache(qc, ids); // the list is already in the new order; the refetch only confirms it
       toast('Section order saved');
     } catch (err) {
-      setOrder(null); // the refetch returns identical data (same reference), so drop the optimistic order ourselves
+      setOrder(null); // drop the optimistic order ourselves: a refetch may return identical data (same reference) or be slow
       toast(`Order not saved: ${errorMessage(err)}`, 'error');
     } finally {
       reordering.current = false;
     }
-    await invalidateContent(qc, { sections: true });
+    invalidateContent(qc, { sections: true });
   };
 
   const remove = async () => {
@@ -54,9 +55,10 @@ export default function Sections() {
     setBusy(true);
     try {
       await endpoints.deleteSection(del.id);
+      removeSection(qc, del.id);
       toast(`Section “${del.title}” deleted`);
       setDel(null);
-      await invalidateContent(qc, { sections: true });
+      invalidateContent(qc, { sections: true });
     } catch (e) {
       toast(errorMessage(e), 'error');
     } finally {
@@ -68,7 +70,9 @@ export default function Sections() {
     <div className="mx-auto max-w-3xl p-4">
       <PageHeader title="Sections" />
       <CreateSection />
-      {q.isPending ? (
+      {q.isError && !q.data ? (
+        <LoadError error={q.error} onRetry={() => void q.refetch()} />
+      ) : q.isPending ? (
         <Spinner />
       ) : list.length === 0 ? (
         <Empty>No sections yet.</Empty>
@@ -138,13 +142,13 @@ function CreateSection() {
     e.preventDefault();
     setBusy(true);
     try {
-      await endpoints.createSection({ id, title, description });
+      putSection(qc, await endpoints.createSection({ id, title, description }));
       toast(`Section “${title}” created`);
       setTitle('');
       setSlug('');
       setSlugTouched(false);
       setDescription('');
-      await invalidateContent(qc, { sections: true });
+      invalidateContent(qc, { sections: true });
     } catch (err) {
       toast(errorMessage(err), 'error');
     } finally {
@@ -174,9 +178,9 @@ function EditSection({ s, onClose }: { s: Section; onClose: () => void }) {
     e.preventDefault();
     setBusy(true);
     try {
-      await endpoints.patchSection(s.id, { title, description });
+      putSection(qc, await endpoints.patchSection(s.id, { title, description }));
       toast('Section saved');
-      await invalidateContent(qc, { sections: true });
+      invalidateContent(qc, { sections: true });
       onClose();
     } catch (err) {
       toast(errorMessage(err), 'error');

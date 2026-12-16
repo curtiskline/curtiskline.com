@@ -1,11 +1,12 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { NavLink, Route, Routes } from 'react-router';
 import { NavGuard } from './components/NavGuard';
-import { onAuthExpired, type ConnectionProblem } from './api';
+import { useQueryClient } from '@tanstack/react-query';
+import { onAuthExpired, onRequestTimeout, type ConnectionProblem } from './api';
 import { PublishBar } from './components/PublishBar';
-import { ErrorBoundary, SessionExpired, Spinner, ToastProvider } from './components/ui';
+import { ErrorBoundary, SessionExpired, Spinner, ToastProvider, useToast } from './components/ui';
 import { Library } from './pages/Library';
-import { useMe } from './queries';
+import { invalidateContent, onRefreshFailed, useMe } from './queries';
 
 const Upload = lazy(() => import('./pages/Upload'));
 const Sections = lazy(() => import('./pages/Sections'));
@@ -20,8 +21,29 @@ const NAV = [
   { to: '/tags', label: 'Tags' },
 ];
 
+/** Wires the global "something slow or failed in the background" signals to toasts and cache re-syncs. */
+function useBackgroundSignals() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  useEffect(() => {
+    let last = 0;
+    const offRefresh = onRefreshFailed((f) => {
+      if (Date.now() - last < 15_000) return; // one nudge, not one per failed list
+      last = Date.now();
+      toast(`${f.message}. Showing the last loaded data.`, 'error', { label: 'Retry', onClick: f.retry });
+    });
+    // A mutation timed out: it may or may not have landed, so reconcile every list with the server in the background.
+    const offTimeout = onRequestTimeout(() => invalidateContent(qc));
+    return () => {
+      offRefresh();
+      offTimeout();
+    };
+  }, [qc, toast]);
+}
+
 function Shell() {
   const me = useMe();
+  useBackgroundSignals();
   return (
     <div className="min-h-screen">
       <NavGuard />

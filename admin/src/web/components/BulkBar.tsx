@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import type { BulkBody, Photo, Section, Tag } from '../../shared/api';
 import { endpoints } from '../api';
 import { plural } from '../lib/text';
-import { createTagAndInvalidate, invalidateContent } from '../queries';
+import { applyBulkInCache, createTagAndInvalidate, invalidateContent } from '../queries';
 import { TagInput } from './TagInput';
 import { Button, ConfirmDialog, Spinner, errorMessage, useToast } from './ui';
 
@@ -27,7 +27,8 @@ export function BulkBar({ selected, hidden = 0, photos, sections, tags, onClear 
     try {
       const r = await endpoints.bulk(body);
       toast(`${done} (${plural(r.affected, 'photo')})`);
-      await invalidateContent(qc);
+      applyBulkInCache(qc, body); // the response is only a count; apply the obvious effect locally, reconcile in the background
+      invalidateContent(qc);
       setDlg(null);
       setPick([]);
       if (body.op === 'delete') onClear();

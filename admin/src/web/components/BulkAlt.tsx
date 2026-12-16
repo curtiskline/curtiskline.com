@@ -1,10 +1,10 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
-import type { Photo } from '../../shared/api';
+import type { BulkBody, Photo } from '../../shared/api';
 import { ApiRequestError, endpoints } from '../api';
 import { plural } from '../lib/text';
-import { invalidateContent, useTags } from '../queries';
+import { applyBulkInCache, invalidateContent, putPhoto, useTags } from '../queries';
 import { TagInput } from './TagInput';
 import { suggestErrorText } from './PhotoEditor';
 import { Thumb } from './Thumb';
@@ -64,18 +64,22 @@ export function BulkAlt({ photos, onClose }: { photos: Photo[]; onClose: () => v
       try {
         // Alt via PATCH, tags via the bulk addTags op: never replaces the photo's tag set from a stale snapshot.
         if (!it.altSaved) {
-          await endpoints.patchPhoto(it.photo.id, { alt: it.alt });
+          putPhoto(qc, await endpoints.patchPhoto(it.photo.id, { alt: it.alt }));
           patch(it.photo.id, { altSaved: true });
         }
         const add = it.tags.filter((t) => !it.photo.tags.includes(t));
-        if (add.length) await endpoints.bulk({ op: 'addTags', ids: [it.photo.id], tags: add });
+        if (add.length) {
+          const body: BulkBody = { op: 'addTags', ids: [it.photo.id], tags: add };
+          await endpoints.bulk(body);
+          applyBulkInCache(qc, body);
+        }
         patch(it.photo.id, { state: 'saved', error: undefined });
         ok++;
       } catch (e) {
         patch(it.photo.id, { state: 'save-error', error: errorMessage(e) });
       }
     }
-    await invalidateContent(qc);
+    invalidateContent(qc);
     const failed = accepted.length - ok;
     toast(`Saved alt text for ${plural(ok, 'photo')}${failed ? `; ${failed} failed, press Save again to retry` : ''}`, failed ? 'error' : 'ok');
     setPhase('review');

@@ -63,17 +63,50 @@ export async function parseError(res: Response): Promise<ApiRequestError> {
   );
 }
 
-export async function api<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
-  const { json, ...rest } = init;
+export const TIMEOUT_MS = { json: 20_000, long: 120_000, publish: 30_000 } as const;
+export const TIMEOUT_MESSAGE = 'The server took too long to respond. Your change may or may not have been saved: check before retrying.';
+
+/** Per-request budget: uploads and AI suggestions are slow by nature, publish/rollback do real work, everything else should be quick. */
+export function timeoutFor(path: string, method = 'GET'): number {
+  const m = method.toUpperCase();
+  if (m === 'POST' && (path === '/photos' || /^\/photos\/[^/]+\/suggest$/.test(path))) return TIMEOUT_MS.long;
+  if (m === 'POST' && (path === '/publish' || path.startsWith('/publish/rollback/'))) return TIMEOUT_MS.publish;
+  return TIMEOUT_MS.json;
+}
+
+const timeoutListeners = new Set<(info: { path: string; method: string }) => void>();
+/** Subscribe to request timeouts (so the app can re-sync server state after a mutation whose outcome is unknown). */
+export function onRequestTimeout(fn: (info: { path: string; method: string }) => void) {
+  timeoutListeners.add(fn);
+  return () => void timeoutListeners.delete(fn);
+}
+
+/** Timeouts and dropped connections are worth one quiet retry; anything the server actually answered (4xx/5xx) is not. */
+export function isTransientError(e: unknown): boolean {
+  return e instanceof ApiRequestError && e.status === 0;
+}
+export const shouldRetryQuery = (failureCount: number, e: unknown) => failureCount < 1 && isTransientError(e);
+
+export async function api<T>(path: string, init: RequestInit & { json?: unknown; timeoutMs?: number } = {}): Promise<T> {
+  const { json, timeoutMs, signal: callerSignal, ...rest } = init;
+  const method = rest.method ?? 'GET';
   const headers = new Headers(rest.headers);
   if (json !== undefined) {
     headers.set('content-type', 'application/json');
     rest.body = JSON.stringify(json);
   }
+  const timeout = AbortSignal.timeout(timeoutMs ?? timeoutFor(path, method));
+  const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, { ...rest, headers });
-  } catch {
+    res = await fetch(`/api${path}`, { ...rest, headers, signal });
+  } catch (e) {
+    if (callerSignal?.aborted) throw e; // the caller cancelled: not a connectivity problem
+    if (timeout.aborted) {
+      // Slow, not unreachable: no "session expired" overlay. The change may have landed, so let the app re-sync.
+      if (method.toUpperCase() !== 'GET') timeoutListeners.forEach((fn) => fn({ path, method }));
+      throw new ApiRequestError(0, 'timeout', TIMEOUT_MESSAGE);
+    }
     authListeners.forEach((fn) => fn('network'));
     throw new ApiRequestError(0, 'network', 'Network error: could not reach the server');
   }
@@ -82,7 +115,13 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
     if (err.isAuth) authListeners.forEach((fn) => fn('auth'));
     throw err;
   }
-  return (await res.json()) as T;
+  // The body can stall too; it is covered by the same signal.
+  try {
+    return (await res.json()) as T;
+  } catch (e) {
+    if (timeout.aborted) throw new ApiRequestError(0, 'timeout', TIMEOUT_MESSAGE);
+    throw e;
+  }
 }
 
 export function photoQueryString(q: Record<string, string | undefined>) {
